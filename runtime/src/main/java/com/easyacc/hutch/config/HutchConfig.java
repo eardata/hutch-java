@@ -10,6 +10,7 @@ import io.smallrye.config.WithDefault;
 import io.smallrye.config.WithName;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalDouble;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -28,6 +29,10 @@ public interface HutchConfig {
   /** 是否接入宿主的 otel trace */
   @WithDefault("true")
   boolean tracingEnabled();
+
+  /** 消费任务的独立采样率, 范围 [0, 1]; 未配置时沿用宿主策略。 */
+  @WithName("tracing.sample-rate")
+  OptionalDouble tracingSampleRate();
 
   /** 是否接入宿主的 otel metrics */
   @WithName("metrics.enabled")

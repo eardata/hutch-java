@@ -5,6 +5,7 @@ import com.easyacc.hutch.config.HutchConfig;
 import com.easyacc.hutch.config.HutchRecorder;
 import com.easyacc.hutch.core.HutchConsumer;
 import com.easyacc.hutch.telemetry.HutchMetrics;
+import com.easyacc.hutch.telemetry.HutchSamplingCustomizer;
 import com.easyacc.hutch.telemetry.HutchTelemetryProvider;
 import io.quarkus.arc.deployment.AdditionalBeanBuildItem;
 import io.quarkus.arc.deployment.AutoAddScopeBuildItem;
@@ -56,6 +57,7 @@ public class HutchProcessor {
     if (config.tracingEnabled() && capabilities.isPresent(Capability.OPENTELEMETRY_TRACER)) {
       return AdditionalBeanBuildItem.builder()
           .addBeanClass(HutchTelemetryProvider.class)
+          .addBeanClass(HutchSamplingCustomizer.class)
           .setDefaultScope(DotNames.SINGLETON)
           .setUnremovable()
           .build();

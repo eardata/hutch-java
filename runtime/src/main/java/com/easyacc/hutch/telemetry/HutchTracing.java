@@ -22,6 +22,9 @@ public final class HutchTracing {
 
   private static final ContextKey<Operation> ACTIVE = ContextKey.named("hutch.operation");
 
+  /** 仅在进程内标识消费链路, 供独立采样器识别任务及其子 span。 */
+  static final ContextKey<Boolean> CONSUME_TRACE = ContextKey.named("hutch.consume.trace");
+
   private final Instrumenter<MessageTrace, Void> consumer;
 
   private HutchTracing() {
@@ -46,7 +49,7 @@ public final class HutchTracing {
             properties.getReceivedRoutingKey(),
             hutchConsumer,
             properties);
-    var parent = Context.root();
+    var parent = Context.root().with(CONSUME_TRACE, true);
     // 阶段 3: 未创建 span 时也保持 root 上下文, 避免回退到上游 trace
     var spanContext =
         consumer.shouldStart(parent, request) ? consumer.start(parent, request) : null;
