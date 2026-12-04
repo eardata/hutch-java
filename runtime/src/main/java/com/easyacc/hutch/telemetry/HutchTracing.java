@@ -16,6 +16,7 @@ import io.opentelemetry.context.propagation.TextMapSetter;
 import io.opentelemetry.instrumentation.api.instrumenter.AttributesExtractor;
 import io.opentelemetry.instrumentation.api.instrumenter.Instrumenter;
 import io.opentelemetry.instrumentation.api.instrumenter.InstrumenterBuilder;
+import io.opentelemetry.instrumentation.api.instrumenter.SpanKindExtractor;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
@@ -71,7 +72,18 @@ public final class HutchTracing {
 
     // 阶段 2: 发送与消费各用一个 Instrumenter, span 的创建、状态与结束都交给它
     producer = builder(telemetry).buildProducerInstrumenter(SETTER);
-    consumer = builder(telemetry).buildConsumerInstrumenter(GETTER);
+    // 阶段 3: 消费作为新链路入口, 上游 span 仅作为 link 保留
+    consumer =
+        builder(telemetry)
+            .addSpanLinksExtractor((links, parent, request) -> {
+              var upstream =
+                  Span.fromContext(propagator.extract(Context.root(), request, GETTER))
+                      .getSpanContext();
+              if (upstream.isValid()) {
+                links.addLink(upstream);
+              }
+            })
+            .buildInstrumenter(SpanKindExtractor.alwaysConsumer());
   }
 
   public Operation publish(String exchange, String routingKey, BasicProperties properties) {
@@ -87,7 +99,7 @@ public final class HutchTracing {
     }
     propagator.fields().forEach(headers::remove);
 
-    // 阶段 3: 创建 producer span 并注入上下文
+    // 阶段 3: 沿用调用方的 trace, 创建 producer 子 span 并注入消息头
     var request = new MessageTrace(exchange, routingKey, properties, headers, null, null);
     var parent = Context.current();
     // Producer Instrumenter 在 start 时将新 span 的上下文注入 request.headers
@@ -112,7 +124,7 @@ public final class HutchTracing {
       return Operation.noopConsume();
     }
 
-    // 阶段 2: 以 root 为基底提取消息上下文, 缺失或非法时创建新 trace
+    // 阶段 2: 每次消费从 root 创建独立 trace, 不继承消息或线程上的 trace
     var request =
         new MessageTrace(
             properties.getReceivedExchange(),
@@ -122,10 +134,10 @@ public final class HutchTracing {
             hutchConsumer,
             properties);
     var parent = Context.root();
-    // 被抑制时没有自己的 span, 改为只提取消息里的父上下文
+    // 阶段 3: 未创建 span 时也保持 root 上下文, 避免回退到上游 trace
     var spanContext =
         consumer.shouldStart(parent, request) ? consumer.start(parent, request) : null;
-    var context = spanContext == null ? propagator.extract(parent, request, GETTER) : spanContext;
+    var context = spanContext == null ? parent : spanContext;
     return new Operation(consumer, request, context, spanContext, null);
   }
 
