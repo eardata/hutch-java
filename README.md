@@ -30,7 +30,7 @@ repositories {
 2. 添加依赖
 
 ```groovy
-implementation 'com.easyacc:hutch:4.0.3'
+implementation 'com.easyacc:hutch:4.1.0'
 ```
 
 内网 Nexus 的 `maven-public` 匿名请求会返回 401, 需要账号（建议用只读账号, 不要用发布用的 deployer）,
