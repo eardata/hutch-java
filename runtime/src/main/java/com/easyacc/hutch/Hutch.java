@@ -250,25 +250,21 @@ public class Hutch implements IHutch {
       return false;
     }
 
-    // 阶段 2: 在 tracing 上下文中发送, 消息头会带上链路信息
-    try (var operation = hutch.tracing.publish(exchange, routingKey, props)) {
-      try {
-        log.debug("publish message to {} with routingKey {}", exchange, routingKey);
-        hutch.ch.basicPublish(exchange, routingKey, operation.properties(), body);
-        hutch.metrics.published("success");
-        return true;
-      } catch (IOException e) {
-        // IOException 维持原有行为: 记录失败后吞掉, 不向调用方抛出
-        operation.fail(e);
-        hutch.metrics.published("failure");
-        reportPublishError(exchange, e);
-        return false;
-      } catch (RuntimeException | Error e) {
-        // 其他异常照常向上抛出, 但 span 仍要记录失败
-        operation.fail(e);
-        hutch.metrics.published("failure");
-        throw e;
-      }
+    // 阶段 2: 直接发送, 发布侧不再创建 span
+    try {
+      log.debug("publish message to {} with routingKey {}", exchange, routingKey);
+      hutch.ch.basicPublish(exchange, routingKey, props, body);
+      hutch.metrics.published("success");
+      return true;
+    } catch (IOException e) {
+      // IOException 维持原有行为: 记录失败后吞掉, 不向调用方抛出
+      hutch.metrics.published("failure");
+      reportPublishError(exchange, e);
+      return false;
+    } catch (RuntimeException | Error e) {
+      // 其他异常照常向上抛出
+      hutch.metrics.published("failure");
+      throw e;
     }
   }
 

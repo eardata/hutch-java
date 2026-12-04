@@ -2,7 +2,6 @@ package com.easyacc.hutch.telemetry;
 
 import com.easyacc.hutch.core.HutchConsumer;
 import com.easyacc.hutch.core.MessageProperties;
-import com.rabbitmq.client.AMQP.BasicProperties;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributesBuilder;
 import io.opentelemetry.api.trace.Span;
@@ -23,36 +22,15 @@ public final class HutchTracing {
 
   private static final ContextKey<Operation> ACTIVE = ContextKey.named("hutch.operation");
 
-  private final Instrumenter<MessageTrace, Void> producer;
   private final Instrumenter<MessageTrace, Void> consumer;
 
   private HutchTracing() {
-    producer = null;
     consumer = null;
   }
 
   public HutchTracing(OpenTelemetry telemetry) {
-    // 阶段 1: 发布沿用当前链路, 不向消息头注入上下文
-    producer = builder(telemetry).buildInstrumenter(SpanKindExtractor.alwaysProducer());
-    // 阶段 2: 消费独立建链, 不读取消息头中的链路上下文
+    // 发布侧不创建 span; 消费独立建链, 不读取消息头中的链路上下文
     consumer = builder(telemetry).buildInstrumenter(SpanKindExtractor.alwaysConsumer());
-  }
-
-  public Operation publish(String exchange, String routingKey, BasicProperties properties) {
-    // 阶段 1: 未接入 tracing 时原样传递消息属性
-    if (this == NOOP) {
-      return Operation.noopPublish(properties);
-    }
-
-    // 阶段 2: 沿用调用方的 trace, 创建 producer 子 span
-    var request = new MessageTrace(exchange, routingKey, properties, null, null);
-    var parent = Context.current();
-    var spanContext =
-        producer.shouldStart(parent, request) ? producer.start(parent, request) : null;
-
-    // 阶段 3: 消息属性原样传递
-    var operationContext = spanContext == null ? parent : spanContext;
-    return new Operation(producer, request, operationContext, spanContext, properties);
   }
 
   public Operation consume(HutchConsumer hutchConsumer, MessageProperties properties) {
@@ -66,7 +44,6 @@ public final class HutchTracing {
         new MessageTrace(
             properties.getReceivedExchange(),
             properties.getReceivedRoutingKey(),
-            null,
             hutchConsumer,
             properties);
     var parent = Context.root();
@@ -74,7 +51,7 @@ public final class HutchTracing {
     var spanContext =
         consumer.shouldStart(parent, request) ? consumer.start(parent, request) : null;
     var context = spanContext == null ? parent : spanContext;
-    return new Operation(consumer, request, context, spanContext, null);
+    return new Operation(consumer, request, context, spanContext);
   }
 
   /** 业务、错误处理器和 ack/nack 的异常也要记录到当前 operation */
@@ -107,22 +84,16 @@ public final class HutchTracing {
         .addAttributesExtractor(new MessagingAttributes());
   }
 
-  /** span 名称: 发送用 exchange, 消费用 queue */
+  /** span 名称: 消费用 queue */
   private static String spanName(MessageTrace request) {
-    return request.consumer == null
-        ? request.exchange + " publish"
-        : request.consumer.queue() + " receive";
+    return request.consumer.queue() + " receive";
   }
 
-  /** 一次发送或消费的消息快照 */
+  /** 一次消费的消息快照 */
   private record MessageTrace(
-      String exchange,
-      String routingKey,
-      BasicProperties properties,
-      HutchConsumer consumer,
-      MessageProperties received) {}
+      String exchange, String routingKey, HutchConsumer consumer, MessageProperties received) {}
 
-  /** 一次发送或消费的 tracing 操作: close 时结束 span 并恢复原上下文 */
+  /** 一次消费的 tracing 操作: close 时结束 span 并恢复原上下文 */
   public static final class Operation implements AutoCloseable {
     private final Instrumenter<MessageTrace, Void> instrumenter;
     private final MessageTrace request;
@@ -133,7 +104,6 @@ public final class HutchTracing {
     /** 本次 start() 返回的上下文 */
     private final Context spanContext;
 
-    private final BasicProperties properties;
     private final Scope scope;
     private Throwable failure;
 
@@ -141,30 +111,18 @@ public final class HutchTracing {
         Instrumenter<MessageTrace, Void> instrumenter,
         MessageTrace request,
         Context context,
-        Context spanContext,
-        BasicProperties properties) {
+        Context spanContext) {
       this.instrumenter = instrumenter;
       this.request = request;
       this.spanContext = spanContext;
       this.context = instrumenter == null ? context : context.with(ACTIVE, this);
-      this.properties = properties;
       // 建立 scope 后, 业务中的 OTel 调用与日志 MDC 都关联到本次 operation
       this.scope = this.context.makeCurrent();
     }
 
-    /** 未接入 tracing 的发送: 消息属性原样透传 */
-    static Operation noopPublish(BasicProperties properties) {
-      return new Operation(null, null, Context.current(), null, properties);
-    }
-
     /** 未接入 tracing 的消费: 以 root 为当前上下文 */
     static Operation noopConsume() {
-      return new Operation(null, null, Context.root(), null, null);
-    }
-
-    /** 发送时实际使用的消息属性 */
-    public BasicProperties properties() {
-      return properties;
+      return new Operation(null, null, Context.root(), null);
     }
 
     /** 记录失败原因, 只保留第一个 */
@@ -206,27 +164,15 @@ public final class HutchTracing {
 
     @Override
     public void onStart(AttributesBuilder attributes, Context parent, MessageTrace request) {
-      var publishing = request.consumer == null;
-
-      // 阶段 1: 发送与消费共用的消息属性
+      // 阶段 1: 消息语义属性
       attributes.put("messaging.system", "rabbitmq");
-      attributes.put("messaging.operation", publishing ? "publish" : "receive");
-      attributes.put(
-          "messaging.destination.name", publishing ? request.exchange : request.consumer.queue());
+      attributes.put("messaging.operation", "receive");
+      attributes.put("messaging.destination.name", request.consumer.queue());
       if (request.routingKey != null) {
         attributes.put("messaging.rabbitmq.destination.routing_key", request.routingKey);
       }
-      if (request.properties != null && request.properties.getMessageId() != null) {
-        attributes.put("messaging.message.id", request.properties.getMessageId());
-      }
 
-      // 阶段 2: 发送补充 TTL, 消费补充 consumer 与重试次数
-      if (publishing) {
-        if (request.properties != null && request.properties.getExpiration() != null) {
-          attributes.put("hutch.message.expiration_ms", request.properties.getExpiration());
-        }
-        return;
-      }
+      // 阶段 2: Hutch 补充 consumer 与重试次数
       attributes.put("hutch.consumer", request.consumer.name());
       attributes.put("hutch.retry.count", request.received.retryCount());
       if (request.exchange != null) {

@@ -62,6 +62,8 @@ quarkus:
     port: 5672
 ```
 
+tracing 只为消费创建 `<queue> receive` span, 发布消息不再创建 span; 收发指标不受影响。
+
 2. 添加 Consumer 实现 HutchConsumer 接口
 
 ```java
