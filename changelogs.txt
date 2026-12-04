@@ -1,3 +1,6 @@
+v4.2.3
+* 发布消息时不再创建 span, tracing 只为消费创建 `<queue> receive` span; 发送指标不变
+
 v4.2.2
 * 发布消息时沿用当前 trace, 不再向消息 headers 注入链路上下文, 消息属性原样透传
 * 消费消息时独立创建 trace, 不再解析 headers 中的链路上下文或创建上游 span link
