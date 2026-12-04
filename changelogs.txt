@@ -1,3 +1,7 @@
+v4.2.4
+* 新增 quarkus.hutch.tracing.sample-rate: 消费链路可按独立比例采样, 不叠加宿主采样率, metrics 仍全量记录
+* 采样器由 HutchProcessor 注册, 未配置比例时完全沿用宿主策略; 0 不采样, 1 全量采样, 子 span 跟随父级决策
+
 v4.2.3
 * 发布消息时不再创建 span, tracing 只为消费创建 `<queue> receive` span; 发送指标不变
 
