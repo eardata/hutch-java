@@ -88,14 +88,13 @@ public final class HutchTracing {
     }
     propagator.fields().forEach(headers::remove);
 
-    // 阶段 3: 创建 producer span 并注入上下文; 被抑制时沿用父上下文串同一条 trace
+    // 阶段 3: 创建 producer span 并注入上下文
     var request = new MessageTrace(exchange, routingKey, properties, headers, null, null);
     var parent = Context.current();
-    var context = parent;
-    if (producer.shouldStart(parent, request)) {
-      // Producer Instrumenter 在 start 时将新 span 的上下文注入 request.headers
-      context = producer.start(parent, request);
-    } else {
+    // Producer Instrumenter 在 start 时将新 span 的上下文注入 request.headers
+    var spanContext =
+        producer.shouldStart(parent, request) ? producer.start(parent, request) : null;
+    if (spanContext == null) {
       propagator.inject(parent, request, SETTER);
     }
 
@@ -104,7 +103,8 @@ public final class HutchTracing {
         (properties == null ? new BasicProperties.Builder() : properties.builder())
             .headers(headers)
             .build();
-    return new Operation(producer, request, context, outgoing);
+    var operationContext = spanContext == null ? parent : spanContext;
+    return new Operation(producer, request, operationContext, spanContext, outgoing);
   }
 
   public Operation consume(HutchConsumer hutchConsumer, MessageProperties properties) {
@@ -123,11 +123,11 @@ public final class HutchTracing {
             hutchConsumer,
             properties);
     var parent = Context.root();
-    var context =
-        consumer.shouldStart(parent, request)
-            ? consumer.start(parent, request)
-            : propagator.extract(parent, request, GETTER);
-    return new Operation(consumer, request, context, null);
+    // 被抑制时没有自己的 span, 改为只提取消息里的父上下文
+    var spanContext =
+        consumer.shouldStart(parent, request) ? consumer.start(parent, request) : null;
+    var context = spanContext == null ? propagator.extract(parent, request, GETTER) : spanContext;
+    return new Operation(consumer, request, context, spanContext, null);
   }
 
   /** 业务、错误处理器和 ack/nack 的异常也要记录到当前 operation */
@@ -180,7 +180,13 @@ public final class HutchTracing {
   public static final class Operation implements AutoCloseable {
     private final Instrumenter<MessageTrace, Void> instrumenter;
     private final MessageTrace request;
+
+    /** 供 scope 与 ACTIVE 查找使用的当前操作上下文 */
     private final Context context;
+
+    /** 本次 start() 返回的上下文 */
+    private final Context spanContext;
+
     private final BasicProperties properties;
     private final Scope scope;
     private Throwable failure;
@@ -189,9 +195,11 @@ public final class HutchTracing {
         Instrumenter<MessageTrace, Void> instrumenter,
         MessageTrace request,
         Context context,
+        Context spanContext,
         BasicProperties properties) {
       this.instrumenter = instrumenter;
       this.request = request;
+      this.spanContext = spanContext;
       this.context = instrumenter == null ? context : context.with(ACTIVE, this);
       this.properties = properties;
       // 建立 scope 后, 业务中的 OTel 调用与日志 MDC 都关联到本次 operation
@@ -200,12 +208,12 @@ public final class HutchTracing {
 
     /** 未接入 tracing 的发送: 消息属性原样透传 */
     static Operation noopPublish(BasicProperties properties) {
-      return new Operation(null, null, Context.current(), properties);
+      return new Operation(null, null, Context.current(), null, properties);
     }
 
     /** 未接入 tracing 的消费: 以 root 为当前上下文 */
     static Operation noopConsume() {
-      return new Operation(null, null, Context.root(), null);
+      return new Operation(null, null, Context.root(), null, null);
     }
 
     /** 发送时实际使用的消息属性 */
@@ -215,17 +223,20 @@ public final class HutchTracing {
 
     /** 记录失败原因, 只保留第一个 */
     public void fail(Throwable error) {
+      if (spanContext == null) {
+        return;
+      }
       if (failure == null) {
         failure = error;
-      } else if (failure != error && instrumenter != null) {
-        Span.fromContext(context).recordException(error);
+      } else if (failure != error) {
+        Span.fromContext(spanContext).recordException(error);
       }
     }
 
-    /** 记录布尔属性, 未接入 tracing 时忽略 */
+    /** 记录布尔属性, 只写入本次创建的 span */
     void attribute(String key, boolean value) {
-      if (instrumenter != null) {
-        Span.fromContext(context).setAttribute(key, value);
+      if (spanContext != null) {
+        Span.fromContext(spanContext).setAttribute(key, value);
       }
     }
 
@@ -235,9 +246,9 @@ public final class HutchTracing {
         // 阶段 1: 先恢复上下文, 避免业务线程上的 scope 泄漏
         scope.close();
       } finally {
-        // 阶段 2: 由 Instrumenter 统一记录异常、设置状态并结束 span
-        if (instrumenter != null) {
-          instrumenter.end(context, request, null, failure);
+        // 阶段 2: 只结束 start() 返回的 span
+        if (spanContext != null) {
+          instrumenter.end(spanContext, request, null, failure);
         }
       }
     }
