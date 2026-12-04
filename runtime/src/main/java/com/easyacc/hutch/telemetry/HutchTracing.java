@@ -3,24 +3,16 @@ package com.easyacc.hutch.telemetry;
 import com.easyacc.hutch.core.HutchConsumer;
 import com.easyacc.hutch.core.MessageProperties;
 import com.rabbitmq.client.AMQP.BasicProperties;
-import com.rabbitmq.client.LongString;
 import io.opentelemetry.api.OpenTelemetry;
 import io.opentelemetry.api.common.AttributesBuilder;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.context.Context;
 import io.opentelemetry.context.ContextKey;
 import io.opentelemetry.context.Scope;
-import io.opentelemetry.context.propagation.TextMapGetter;
-import io.opentelemetry.context.propagation.TextMapPropagator;
-import io.opentelemetry.context.propagation.TextMapSetter;
 import io.opentelemetry.instrumentation.api.instrumenter.AttributesExtractor;
 import io.opentelemetry.instrumentation.api.instrumenter.Instrumenter;
 import io.opentelemetry.instrumentation.api.instrumenter.InstrumenterBuilder;
 import io.opentelemetry.instrumentation.api.instrumenter.SpanKindExtractor;
-import java.nio.charset.StandardCharsets;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.function.Consumer;
 
 /** 使用宿主 Instrumenter；SDK、ContextStorage 和日志 MDC 均由宿主管理。 */
@@ -31,59 +23,19 @@ public final class HutchTracing {
 
   private static final ContextKey<Operation> ACTIVE = ContextKey.named("hutch.operation");
 
-  /** 从 MQ 消息头中提取上下文 */
-  private static final TextMapGetter<MessageTrace> GETTER =
-      new TextMapGetter<>() {
-        @Override
-        public Iterable<String> keys(MessageTrace carrier) {
-          return carrier.headers == null ? Collections.emptyList() : carrier.headers.keySet();
-        }
-
-        @Override
-        public String get(MessageTrace carrier, String key) {
-          Object value = carrier.headers == null ? null : carrier.headers.get(key);
-          if (value instanceof String string) {
-            return string;
-          }
-          if (value instanceof LongString string) {
-            return new String(string.getBytes(), StandardCharsets.UTF_8);
-          }
-          return value instanceof byte[] bytes ? new String(bytes, StandardCharsets.UTF_8) : null;
-        }
-      };
-
-  /** 把上下文写回 MQ 消息头 */
-  private static final TextMapSetter<MessageTrace> SETTER =
-      (carrier, key, value) -> carrier.headers.put(key, value);
-
   private final Instrumenter<MessageTrace, Void> producer;
   private final Instrumenter<MessageTrace, Void> consumer;
-  private final TextMapPropagator propagator;
 
   private HutchTracing() {
     producer = null;
     consumer = null;
-    propagator = null;
   }
 
   public HutchTracing(OpenTelemetry telemetry) {
-    // 阶段 1: 传播器负责消息头上下文的提取与注入
-    propagator = telemetry.getPropagators().getTextMapPropagator();
-
-    // 阶段 2: 发送与消费各用一个 Instrumenter, span 的创建、状态与结束都交给它
-    producer = builder(telemetry).buildProducerInstrumenter(SETTER);
-    // 阶段 3: 消费作为新链路入口, 上游 span 仅作为 link 保留
-    consumer =
-        builder(telemetry)
-            .addSpanLinksExtractor((links, parent, request) -> {
-              var upstream =
-                  Span.fromContext(propagator.extract(Context.root(), request, GETTER))
-                      .getSpanContext();
-              if (upstream.isValid()) {
-                links.addLink(upstream);
-              }
-            })
-            .buildInstrumenter(SpanKindExtractor.alwaysConsumer());
+    // 阶段 1: 发布沿用当前链路, 不向消息头注入上下文
+    producer = builder(telemetry).buildInstrumenter(SpanKindExtractor.alwaysProducer());
+    // 阶段 2: 消费独立建链, 不读取消息头中的链路上下文
+    consumer = builder(telemetry).buildInstrumenter(SpanKindExtractor.alwaysConsumer());
   }
 
   public Operation publish(String exchange, String routingKey, BasicProperties properties) {
@@ -92,30 +44,15 @@ public final class HutchTracing {
       return Operation.noopPublish(properties);
     }
 
-    // 阶段 2: 复制 headers 并清掉传播器负责的旧上下文, 不修改调用方的 Map
-    var headers = new HashMap<String, Object>();
-    if (properties != null && properties.getHeaders() != null) {
-      headers.putAll(properties.getHeaders());
-    }
-    propagator.fields().forEach(headers::remove);
-
-    // 阶段 3: 沿用调用方的 trace, 创建 producer 子 span 并注入消息头
-    var request = new MessageTrace(exchange, routingKey, properties, headers, null, null);
+    // 阶段 2: 沿用调用方的 trace, 创建 producer 子 span
+    var request = new MessageTrace(exchange, routingKey, properties, null, null);
     var parent = Context.current();
-    // Producer Instrumenter 在 start 时将新 span 的上下文注入 request.headers
     var spanContext =
         producer.shouldStart(parent, request) ? producer.start(parent, request) : null;
-    if (spanContext == null) {
-      propagator.inject(parent, request, SETTER);
-    }
 
-    // 阶段 4: 用替换 headers 后的副本发送, 保留 TTL、消息 ID 等其他属性
-    var outgoing =
-        (properties == null ? new BasicProperties.Builder() : properties.builder())
-            .headers(headers)
-            .build();
+    // 阶段 3: 消息属性原样传递
     var operationContext = spanContext == null ? parent : spanContext;
-    return new Operation(producer, request, operationContext, spanContext, outgoing);
+    return new Operation(producer, request, operationContext, spanContext, properties);
   }
 
   public Operation consume(HutchConsumer hutchConsumer, MessageProperties properties) {
@@ -130,7 +67,6 @@ public final class HutchTracing {
             properties.getReceivedExchange(),
             properties.getReceivedRoutingKey(),
             null,
-            properties.getHeaders(),
             hutchConsumer,
             properties);
     var parent = Context.root();
@@ -183,7 +119,6 @@ public final class HutchTracing {
       String exchange,
       String routingKey,
       BasicProperties properties,
-      Map<String, Object> headers,
       HutchConsumer consumer,
       MessageProperties received) {}
 
