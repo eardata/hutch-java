@@ -77,13 +77,18 @@ class HutchMetricsTest {
         default -> {}
       }
     }
+
     var elapsedSeconds = (System.nanoTime() - started) / 1_000_000_000.0;
     var attributes = base("worker", "jobs").toBuilder().put("hutch.result", result).build();
     assertThat(counter("hutch.consume.count", attributes)).isEqualTo(1);
+    assertThat(metric("hutch.consume.count").getLongSumData().getPoints()).hasSize(1);
     assertThat(counter("hutch.consume.active", base("worker", "jobs"))).isEqualTo(0);
     assertThat(metric("hutch.consume.active").getLongSumData().isMonotonic()).isFalse();
+
     var duration = metric("hutch.consume.duration");
     assertThat(duration.getUnit()).isEqualTo("s");
+    assertThat(duration.getHistogramData().getPoints()).hasSize(1);
+
     var point = duration.getHistogramData().getPoints().iterator().next();
     assertThat(point.getAttributes()).isEqualTo(attributes);
     assertThat(point.getCount()).isEqualTo(1);
@@ -151,6 +156,10 @@ class HutchMetricsTest {
     assertThat(counter("hutch.retry.exhausted", base("second", "second_jobs"))).isEqualTo(2);
     assertThat(metric("hutch.retry.scheduled").getLongSumData().getPoints()).hasSize(2);
     assertThat(metric("hutch.retry.exhausted").getLongSumData().getPoints()).hasSize(2);
+
+    // 阶段 3: 单独记录重试不会产生消费指标
+    assertThat(reader.collectAllMetrics().stream().map(MetricData::getName).toList())
+        .containsNoneOf("hutch.consume.active", "hutch.consume.count", "hutch.consume.duration");
   }
 
   @Test
