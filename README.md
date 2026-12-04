@@ -30,7 +30,7 @@ repositories {
 2. 添加依赖
 
 ```groovy
-implementation 'com.easyacc:hutch:4.1.0'
+implementation 'com.easyacc:hutch:4.2.0'
 ```
 
 内网 Reposilite 的 `/releases` 匿名请求会返回 401, 需要账号（建议用只读账号, 不要用发布用的 deployer）,

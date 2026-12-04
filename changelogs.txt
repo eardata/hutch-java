@@ -1,3 +1,9 @@
+v4.2.0
+* 新增 OpenTelemetry metrics: 发送、消费、耗时、并发与重投指标, 并可选择关闭 (quarkus.hutch.metrics.enabled)
+* 接入 RabbitMQ Java Client 的 OpenTelemetryMetricsCollector, 上报连接、通道与消息收发计数
+* 消费 span 名称由 `<queue> process` 改为 `<queue> receive`, 与 OpenTelemetry messaging 语义约定及 Kafka/RabbitMQ 插件一致
+* metrics 与 tracing 独立接入, metrics 可按 consumer 缓存属性, 关闭时不产生热路径开销
+
 v4.1.0
 * 接入 OpenTelemetry: 为消息发送与消费创建 span, 传播上下文, 记录错误与消息指标 (可选启用)
 * 保证消息发送成功返回后才标记当前消费已安排重投
