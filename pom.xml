@@ -38,16 +38,16 @@
     </dependencies>
   </dependencyManagement>
   <distributionManagement>
-    <!-- 内网 Nexus 私服（凭据配置在发布端 ~/.m2/settings.xml 的 nexus-releases / nexus-snapshots server 中） -->
+    <!-- 内网 Reposilite 私服（凭据配置在发布端 ~/.m2/settings.xml 的 reposilite-releases / reposilite-snapshots server 中） -->
     <repository>
-      <id>nexus-releases</id>
-      <name>Nexus Releases</name>
-      <url>https://lib.dev.lanto.co/repository/maven-releases/</url>
+      <id>reposilite-releases</id>
+      <name>Reposilite Releases</name>
+      <url>https://maven.dev.lanto.co/releases</url>
     </repository>
     <snapshotRepository>
-      <id>nexus-snapshots</id>
-      <name>Nexus Snapshots</name>
-      <url>https://lib.dev.lanto.co/repository/maven-snapshots/</url>
+      <id>reposilite-snapshots</id>
+      <name>Reposilite Snapshots</name>
+      <url>https://maven.dev.lanto.co/snapshots</url>
     </snapshotRepository>
   </distributionManagement>
   <build>
