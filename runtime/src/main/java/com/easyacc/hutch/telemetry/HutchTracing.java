@@ -163,7 +163,7 @@ public final class HutchTracing {
   private static String spanName(MessageTrace request) {
     return request.consumer == null
         ? request.exchange + " publish"
-        : request.consumer.queue() + " process";
+        : request.consumer.queue() + " receive";
   }
 
   /** 一次发送或消费的消息快照 */
@@ -263,7 +263,7 @@ public final class HutchTracing {
 
       // 阶段 1: 发送与消费共用的消息属性
       attributes.put("messaging.system", "rabbitmq");
-      attributes.put("messaging.operation", publishing ? "publish" : "process");
+      attributes.put("messaging.operation", publishing ? "publish" : "receive");
       attributes.put(
           "messaging.destination.name", publishing ? request.exchange : request.consumer.queue());
       if (request.routingKey != null) {
