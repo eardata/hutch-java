@@ -42,7 +42,11 @@ public class RabbitUtils {
 
   @SneakyThrows
   public static Connection connect(HutchConfig config, String name) {
+    // 阶段 1: 所有连接共用宿主的客户端指标采集器
     var cf = buildConnectionFactory.get();
+    Hutch.current().configureMetrics(cf);
+
+    // 阶段 2: 设置连接参数并使用共享线程池连接
     cf.setHost(config.hostname());
     cf.setPort(config.port());
     cf.setUsername(config.username());

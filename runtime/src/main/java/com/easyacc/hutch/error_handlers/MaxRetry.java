@@ -38,6 +38,7 @@ public class MaxRetry implements ErrorHandler {
       // 发送调用成功返回后才算已安排重试
       if (submitted) {
         HutchTracing.markRetryScheduled();
+        Hutch.current().recordRetryScheduled(hc);
         hc.cc()
             .debug(
                 "publish with delay {} using routing_key {} and origin routing_key: {}",
@@ -50,6 +51,7 @@ public class MaxRetry implements ErrorHandler {
 
     // 阶段 3: 达到上限, 丢弃消息
     HutchTracing.markRetryExhausted();
+    Hutch.current().recordRetryExhausted(hc);
     hc.cc().info("message retry count ({}) reach max ({}), ignore message", count, hc.maxRetry());
   }
 }

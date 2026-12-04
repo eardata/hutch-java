@@ -7,6 +7,7 @@ import com.easyacc.hutch.core.ConsumeContext;
 import com.easyacc.hutch.core.HutchConsumer;
 import com.easyacc.hutch.core.Message;
 import com.easyacc.hutch.devmode.ConsumerHotReplaceSetup;
+import com.easyacc.hutch.telemetry.HutchMetrics;
 import com.easyacc.hutch.telemetry.HutchTracing;
 import com.easyacc.hutch.util.RabbitUtils;
 import com.rabbitmq.client.AMQP.BasicProperties;
@@ -59,18 +60,21 @@ public class SimpleConsumer extends DefaultConsumer {
     // 阶段 2: 在消费 tracing 上下文中执行, 保证异常能记录到当前 span
     var message = new Message(body, messageProperties);
     var deliveryTag = envelope.getDeliveryTag();
-    try (var operation = Hutch.current().traceConsume(hutchConsumer, messageProperties)) {
+    try (var operation = Hutch.current().traceConsume(hutchConsumer, messageProperties);
+        var measurement = Hutch.current().measureConsume(hutchConsumer)) {
       try {
-        callHutchConsumer(message, deliveryTag);
+        callHutchConsumer(message, deliveryTag, measurement);
       } catch (RuntimeException | Error e) {
         operation.fail(e);
+        measurement.fail();
         throw e;
       }
     }
   }
 
   /** 具体调用 HutchConsumer 实例类的 onMessage 方法以及错误相关的处理入口 */
-  private void callHutchConsumer(Message msg, long deliveryTag) {
+  private void callHutchConsumer(
+      Message msg, long deliveryTag, HutchMetrics.Operation measurement) {
     ActiveConsumerCount.incrementAndGet();
     var cc = ConsumeContext.ofConsumer(hutchConsumer);
 
@@ -78,6 +82,7 @@ public class SimpleConsumer extends DefaultConsumer {
       // 阶段 1: 如果 Hutch 正在停止中, 那么已经到客户端的消息, 将他们全部 nack 回到 mq 中
       if (Hutch.current().isStopping()) {
         nack(deliveryTag);
+        measurement.requeued();
         return;
       }
 
@@ -90,6 +95,7 @@ public class SimpleConsumer extends DefaultConsumer {
     } catch (Exception e) {
       // 阶段 3: 异常交给 ErrorHandler 处理, 不向上抛, 保持 channel 正常
       HutchTracing.markFailure(e);
+      measurement.fail();
       catchByHandlers(msg, e);
       cc.warn(String.format("%s consumer error", this.hutchConsumer.name()), e);
     } finally {

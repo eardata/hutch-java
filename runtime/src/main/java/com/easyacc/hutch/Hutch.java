@@ -9,6 +9,7 @@ import com.easyacc.hutch.core.Threshold;
 import com.easyacc.hutch.scheduler.HyenaJob;
 import com.easyacc.hutch.support.DefaultMessagePropertiesConverter;
 import com.easyacc.hutch.support.MessagePropertiesConverter;
+import com.easyacc.hutch.telemetry.HutchMetrics;
 import com.easyacc.hutch.telemetry.HutchTelemetryProvider;
 import com.easyacc.hutch.telemetry.HutchTracing;
 import com.easyacc.hutch.util.ExecutorUtils;
@@ -28,6 +29,7 @@ import com.rabbitmq.client.AMQP.BasicProperties;
 import com.rabbitmq.client.AMQP.Queue;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.Connection;
+import com.rabbitmq.client.ConnectionFactory;
 import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -104,6 +106,9 @@ public class Hutch implements IHutch {
   /** 消息 tracing 门面, 未接入宿主 OTel 时为空实现 */
   private volatile HutchTracing tracing = HutchTracing.NOOP;
 
+  /** 指标与 tracing 独立接入宿主 */
+  private volatile HutchMetrics metrics = HutchMetrics.NOOP;
+
   /** Hutch 默认的 Channel, 主要用于消息发送 */
   @Getter private Channel ch;
 
@@ -128,6 +133,41 @@ public class Hutch implements IHutch {
   /** 开始一次消费 tracing, 未接入宿主 OTel 时为空实现 */
   HutchTracing.Operation traceConsume(HutchConsumer hutchConsumer, MessageProperties properties) {
     return tracing.consume(hutchConsumer, properties);
+  }
+
+  /** 开始一次消费测量, 未启用指标时返回空操作。 */
+  HutchMetrics.Operation measureConsume(HutchConsumer consumer) {
+    return metrics.consume(consumer);
+  }
+
+  /** 为连接工厂设置共享的 RabbitMQ 指标采集器。 */
+  public void configureMetrics(ConnectionFactory factory) {
+    metrics.configure(factory);
+  }
+
+  /** 记录一次重投发送调用成功, 不代表 broker confirm。 */
+  public void recordRetryScheduled(HutchConsumer consumer) {
+    metrics.retryScheduled(consumer);
+  }
+
+  /** 记录一次消息达到重试上限。 */
+  public void recordRetryExhausted(HutchConsumer consumer) {
+    metrics.retryExhausted(consumer);
+  }
+
+  /** 在建立 RabbitMQ 连接之前初始化共享的宿主指标 Bean */
+  private void initMetrics() {
+    // 阶段 1: 本扩展关闭指标时直接回退到空实现
+    metrics = HutchMetrics.NOOP;
+    if (!config.metricsEnabled()) {
+      return;
+    }
+
+    // 阶段 2: 无宿主 metrics capability 时不会注册 Bean
+    var provider = CDI.current().select(HutchMetrics.class);
+    if (!provider.isUnsatisfied()) {
+      metrics = provider.get();
+    }
   }
 
   /** 启动时确定 tracing 适配器 */
@@ -215,15 +255,18 @@ public class Hutch implements IHutch {
       try {
         log.debug("publish message to {} with routingKey {}", exchange, routingKey);
         hutch.ch.basicPublish(exchange, routingKey, operation.properties(), body);
+        hutch.metrics.published("success");
         return true;
       } catch (IOException e) {
         // IOException 维持原有行为: 记录失败后吞掉, 不向调用方抛出
         operation.fail(e);
+        hutch.metrics.published("failure");
         reportPublishError(exchange, e);
         return false;
       } catch (RuntimeException | Error e) {
         // 其他异常照常向上抛出, 但 span 仍要记录失败
         operation.fail(e);
+        hutch.metrics.published("failure");
         throw e;
       }
     }
@@ -321,7 +364,9 @@ public class Hutch implements IHutch {
       Hutch.currentHutch = this;
 
       initTracing();
+      initMetrics();
       initExecutors();
+
       // 构建 mq 中的 exchange 与 queue
       connect();
       declareExchanges();
@@ -523,6 +568,7 @@ public class Hutch implements IHutch {
       this.isStarted = false;
       this.isStopping = false;
       this.tracing = HutchTracing.NOOP;
+      this.metrics = HutchMetrics.NOOP;
     }
   }
 
