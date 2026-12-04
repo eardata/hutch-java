@@ -9,18 +9,18 @@ Hutch 是一个利用 quarkus extension 的方式实现的与 https://github.com
 
 ## 安装
 
-1. 在 quarkus 项目的 build.gradle 中添加内网 Nexus 私服
+1. 在 quarkus 项目的 build.gradle 中添加内网 Reposilite 私服
 
 ```groovy
-// credentials 取自 ~/.gradle/gradle.properties: nexusUsername / nexusPassword
+// credentials 取自 ~/.gradle/gradle.properties: reposiliteUsername / reposilitePassword
 repositories {
     mavenCentral()
     maven {
-        name 'nexus'
-        url 'https://lib.dev.lanto.co/repository/maven-public/'
+        name 'reposilite'
+        url 'https://maven.dev.lanto.co/releases'
         credentials {
-            username = findProperty('nexusUsername') ?: System.getenv('NEXUS_USERNAME')
-            password = findProperty('nexusPassword') ?: System.getenv('NEXUS_PASSWORD')
+            username = findProperty('reposiliteUsername') ?: System.getenv('REPOSILITE_USERNAME')
+            password = findProperty('reposilitePassword') ?: System.getenv('REPOSILITE_PASSWORD')
         }
     }
     mavenLocal()
@@ -33,12 +33,12 @@ repositories {
 implementation 'com.easyacc:hutch:4.1.0'
 ```
 
-内网 Nexus 的 `maven-public` 匿名请求会返回 401, 需要账号（建议用只读账号, 不要用发布用的 deployer）,
-在 `~/.gradle/gradle.properties` 或环境变量 `NEXUS_USERNAME` / `NEXUS_PASSWORD` 中配置:
+内网 Reposilite 的 `/releases` 匿名请求会返回 401, 需要账号（建议用只读账号, 不要用发布用的 deployer）,
+在 `~/.gradle/gradle.properties` 或环境变量 `REPOSILITE_USERNAME` / `REPOSILITE_PASSWORD` 中配置:
 
 ```properties
-nexusUsername=xxxxx
-nexusPassword=xxxxx
+reposiliteUsername=xxxxx
+reposilitePassword=xxxxx
 ```
 
 ## 使用
@@ -132,28 +132,29 @@ quorum queue. 不在 HutchConsumer 级别做 quorum queue 申明的原因有:
 
 1. 测试: `./mvnw test`. 每次构建一定要确保测试通过.
 2. 构建到本地: `./mvnw install -DskipTests`
-3. 推送远程的内网 Nexus: `./mvnw deploy -DskipTests`
+3. 推送到内网 Reposilite: `./mvnw deploy -DskipTests`
 
-### 推送到内网 Nexus
+### 推送到内网 Reposilite
 
-`~/.m2/settings.xml` 中配置好 Nexus 的凭据（id 必须与 pom.xml 中的
-`nexus-releases` / `nexus-snapshots` 一致）:
+发布地址写在 pom.xml 的 `distributionManagement` 中, 正式版本推 `/releases`, `x.y.z-SNAPSHOT` 推 `/snapshots`:
+
+| 版本类型 | 地址 | server id |
+| --- | --- | --- |
+| 正式版本 | `https://maven.dev.lanto.co/releases` | `reposilite-releases` |
+| SNAPSHOT | `https://maven.dev.lanto.co/snapshots` | `reposilite-snapshots` |
+
+凭据写在 `~/.m2/settings.xml` 的 `<servers>` 中, id 必须与 pom.xml 中的一致:
 
 ```xml
 <settings>
   <servers>
     <server>
-      <id>nexus</id>
+      <id>reposilite-releases</id>
       <username>deployer</username>
       <password>******</password>
     </server>
     <server>
-      <id>nexus-releases</id>
-      <username>deployer</username>
-      <password>******</password>
-    </server>
-    <server>
-      <id>nexus-snapshots</id>
+      <id>reposilite-snapshots</id>
       <username>deployer</username>
       <password>******</password>
     </server>
@@ -161,9 +162,9 @@ quorum queue. 不在 HutchConsumer 级别做 quorum queue 申明的原因有:
 
   <mirrors>
     <mirror>
-      <id>nexus</id>
-      <mirrorOf>*,!nexus-releases,!nexus-snapshots</mirrorOf>
-      <url>https://lib.dev.lanto.co/repository/maven-public/</url>
+      <id>reposilite</id>
+      <mirrorOf>*</mirrorOf>
+      <url>https://maven.dev.lanto.co/releases</url>
     </mirror>
   </mirrors>
 </settings>
@@ -171,10 +172,10 @@ quorum queue. 不在 HutchConsumer 级别做 quorum queue 申明的原因有:
 
 注意:
 
-- 发布账号需同时拥有 `maven-releases` 与 `maven-snapshots` 的写权限（Nexus 里 `nx-repository-view-maven2-maven-releases-*`、
-  `nx-repository-view-maven2-maven-snapshots-*`）。
-- `x.y.z-SNAPSHOT` 版本会自动推到 `maven-snapshots`，正式版本推到 `maven-releases`。
-- 正式版本能否重复发布取决于 Nexus 上 `maven-releases` 的 Deployment policy（默认 `Disable redeploy`）; 若被禁止，发布前请先升版本号。
+- 发布账号需要在 Reposilite 上有 `/releases` 与 `/snapshots` 的写权限, 只读账号请单独分配。
+- `<mirrors>` 不作用于发布: maven-deploy-plugin 只用 `distributionManagement` 里的 URL 与对应 id 的凭据,
+  所以 mirror 配成什么都不会改变 deploy 的目标地址。
+- Reposilite 是否允许覆盖已发布的同名版本取决于服务端配置, 发布前请先升版本号, 避免下游拿到缓存过的旧产物。
 
 ### TEST
 
