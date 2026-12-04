@@ -2,7 +2,6 @@ package com.easyacc.hutch.telemetry;
 
 import com.easyacc.hutch.core.HutchConsumer;
 import com.easyacc.hutch.core.MessageProperties;
-import com.easyacc.hutch.error_handlers.MaxRetry;
 import com.rabbitmq.client.AMQP.BasicProperties;
 import com.rabbitmq.client.LongString;
 import io.opentelemetry.api.OpenTelemetry;
@@ -282,7 +281,7 @@ public final class HutchTracing {
         return;
       }
       attributes.put("hutch.consumer", request.consumer.name());
-      addRetryCount(attributes, request);
+      attributes.put("hutch.retry.count", request.received.retryCount());
       if (request.exchange != null) {
         attributes.put("hutch.exchange", request.exchange);
       }
@@ -300,14 +299,6 @@ public final class HutchTracing {
         Throwable error) {
       if (error != null) {
         attributes.put("error.type", error.getClass().getName());
-      }
-    }
-
-    private static void addRetryCount(AttributesBuilder attributes, MessageTrace request) {
-      try {
-        attributes.put("hutch.retry.count", MaxRetry.retryCount(request.received));
-      } catch (RuntimeException ignored) {
-        // 非法 x-death 只跳过埋点属性, 不能阻止业务消费和 ack
       }
     }
   }

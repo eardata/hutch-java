@@ -571,6 +571,29 @@ public class MessageProperties implements Serializable {
     }
   }
 
+  /**
+   * 获取消息的重投次数, 保留原有算法: 取 x-death 中最后一个有效的 count.
+   *
+   * <p>x-death 由 RabbitMQ 在消息过期或重回队列时追写, 按 queue/reason 聚合, Hutch 的延时重试依赖它累计次数.
+   *
+   * @return 重投次数, 未重投过或 x-death 非法时为 0
+   */
+  public long retryCount() {
+    // 阶段 1: 没有 x-death 说明消息还没有被重投过
+    if (!(this.headers.get("x-death") instanceof List<?> records)) {
+      return 0;
+    }
+
+    // 阶段 2: 保留原有算法, 以最后一个有效的 count 为准, 非法记录直接跳过
+    var count = 0L;
+    for (var record : records) {
+      if (record instanceof Map<?, ?> death && death.get("count") instanceof Long c) {
+        count = c;
+      }
+    }
+    return count;
+  }
+
   @Override // NOSONAR complexity
   public int hashCode() {
     final int prime = 31;

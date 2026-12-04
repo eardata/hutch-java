@@ -3,7 +3,6 @@ package com.easyacc.hutch;
 import static com.google.common.truth.Truth.assertThat;
 
 import com.easyacc.hutch.core.MessageProperties;
-import com.easyacc.hutch.error_handlers.MaxRetry;
 import java.util.HashMap;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -34,9 +33,9 @@ public class SimpleConsumerTest {
     c2.put("routing-keys", List.of("hutch.schedule.5s", "abc_test"));
     props.setHeader("x-death", List.of(c1, c2));
 
-    assertThat(MaxRetry.retryCount(props)).isEqualTo(3L);
+    assertThat(props.retryCount()).isEqualTo(3L);
 
     var props2 = new MessageProperties();
-    assertThat(MaxRetry.retryCount(props2)).isEqualTo(0L);
+    assertThat(props2.retryCount()).isEqualTo(0L);
   }
 }

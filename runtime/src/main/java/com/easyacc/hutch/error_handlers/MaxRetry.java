@@ -4,31 +4,13 @@ import com.easyacc.hutch.Hutch;
 import com.easyacc.hutch.core.ErrorHandler;
 import com.easyacc.hutch.core.HutchConsumer;
 import com.easyacc.hutch.core.Message;
-import com.easyacc.hutch.core.MessageProperties;
 import com.easyacc.hutch.telemetry.HutchTracing;
 import com.easyacc.hutch.util.HutchUtils;
-import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 
 /** 有限最大次数重试的 ErrorHandler */
 @Slf4j
 public class MaxRetry implements ErrorHandler {
-
-  /** 获取重试的最大次数 */
-  public static long retryCount(MessageProperties props) {
-    var xDeath = props.getXDeathHeader();
-    if (xDeath == null) {
-      return 0;
-    }
-
-    var c = 0L;
-    for (Map<String, ?> m : xDeath) {
-      if (m.get("count") instanceof Long ct) {
-        c = ct;
-      }
-    }
-    return c;
-  }
 
   /** 根据 retryCount 计算重试时间: 3s, 5s, 11s... */
   long backoffDelay(long retryCount) {
@@ -39,7 +21,7 @@ public class MaxRetry implements ErrorHandler {
   public void handle(HutchConsumer hc, Message msg, Exception ex) {
     // 阶段 1: 重试检查
     var props = msg.getMessageProperties();
-    var count = retryCount(props);
+    var count = props.retryCount();
 
     // 阶段 2: 未达上限则将消息重新发送到延时 exchange
     if (count < hc.maxRetry()) {
