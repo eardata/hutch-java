@@ -1,4 +1,4 @@
-package com.easyacc.hutch.support;
+package com.easyacc.hutch.telemetry;
 
 import io.opentelemetry.api.OpenTelemetry;
 import jakarta.enterprise.inject.Instance;

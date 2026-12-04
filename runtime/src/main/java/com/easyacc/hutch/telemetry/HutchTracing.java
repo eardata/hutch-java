@@ -1,4 +1,4 @@
-package com.easyacc.hutch.support;
+package com.easyacc.hutch.telemetry;
 
 import com.easyacc.hutch.core.HutchConsumer;
 import com.easyacc.hutch.core.MessageProperties;

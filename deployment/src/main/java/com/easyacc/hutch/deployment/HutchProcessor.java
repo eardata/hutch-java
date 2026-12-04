@@ -4,7 +4,7 @@ import com.easyacc.hutch.Hutch;
 import com.easyacc.hutch.config.HutchConfig;
 import com.easyacc.hutch.config.HutchRecorder;
 import com.easyacc.hutch.core.HutchConsumer;
-import com.easyacc.hutch.support.HutchTelemetryProvider;
+import com.easyacc.hutch.telemetry.HutchTelemetryProvider;
 import io.quarkus.arc.deployment.AdditionalBeanBuildItem;
 import io.quarkus.arc.deployment.AutoAddScopeBuildItem;
 import io.quarkus.arc.deployment.UnremovableBeanBuildItem;

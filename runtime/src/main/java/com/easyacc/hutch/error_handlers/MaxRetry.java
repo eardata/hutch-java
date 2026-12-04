@@ -5,7 +5,7 @@ import com.easyacc.hutch.core.ErrorHandler;
 import com.easyacc.hutch.core.HutchConsumer;
 import com.easyacc.hutch.core.Message;
 import com.easyacc.hutch.core.MessageProperties;
-import com.easyacc.hutch.support.HutchTracing;
+import com.easyacc.hutch.telemetry.HutchTracing;
 import com.easyacc.hutch.util.HutchUtils;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;

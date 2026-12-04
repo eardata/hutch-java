@@ -7,7 +7,7 @@ import com.easyacc.hutch.core.ConsumeContext;
 import com.easyacc.hutch.core.HutchConsumer;
 import com.easyacc.hutch.core.Message;
 import com.easyacc.hutch.devmode.ConsumerHotReplaceSetup;
-import com.easyacc.hutch.support.HutchTracing;
+import com.easyacc.hutch.telemetry.HutchTracing;
 import com.easyacc.hutch.util.RabbitUtils;
 import com.rabbitmq.client.AMQP.BasicProperties;
 import com.rabbitmq.client.Channel;
