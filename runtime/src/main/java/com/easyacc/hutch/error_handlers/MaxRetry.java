@@ -14,7 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 public class MaxRetry implements ErrorHandler {
 
   /** 获取重试的最大次数 */
-  public static long getXDeathLatestCount(MessageProperties props) {
+  public static long retryCount(MessageProperties props) {
     var xDeath = props.getXDeathHeader();
     if (xDeath == null) {
       return 0;
@@ -38,11 +38,11 @@ public class MaxRetry implements ErrorHandler {
   public void handle(HutchConsumer hc, Message msg, Exception ex) {
     // 重试检查
     var props = msg.getMessageProperties();
-    var retryCount = getXDeathLatestCount(props);
+    var count = retryCount(props);
 
-    if (retryCount < hc.maxRetry()) {
+    if (count < hc.maxRetry()) {
       var rk = hc.routingKey();
-      var delayInMs = backoffDelay(retryCount);
+      var delayInMs = backoffDelay(count);
       var basicProps = Hutch.convertToDelayProps(rk, msg.getMessageProperties(), delayInMs);
 
       Hutch.publishWithDelay(delayInMs, basicProps, msg.getBody());
@@ -53,9 +53,7 @@ public class MaxRetry implements ErrorHandler {
               HutchUtils.delayRoutingKey(delayInMs),
               rk);
     } else {
-      hc.cc()
-          .info(
-              "message retry count ({}) reach max ({}), ignore message", retryCount, hc.maxRetry());
+      hc.cc().info("message retry count ({}) reach max ({}), ignore message", count, hc.maxRetry());
     }
   }
 }

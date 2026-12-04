@@ -34,9 +34,9 @@ public class SimpleConsumerTest {
     c2.put("routing-keys", List.of("hutch.schedule.5s", "abc_test"));
     props.setHeader("x-death", List.of(c1, c2));
 
-    assertThat(MaxRetry.getXDeathLatestCount(props)).isEqualTo(3L);
+    assertThat(MaxRetry.retryCount(props)).isEqualTo(3L);
 
     var props2 = new MessageProperties();
-    assertThat(MaxRetry.getXDeathLatestCount(props2)).isEqualTo(0L);
+    assertThat(MaxRetry.retryCount(props2)).isEqualTo(0L);
   }
 }
