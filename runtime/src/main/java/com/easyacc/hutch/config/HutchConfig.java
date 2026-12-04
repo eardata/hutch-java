@@ -7,6 +7,7 @@ import io.quarkus.runtime.annotations.ConfigRoot;
 import io.quarkus.runtime.annotations.StaticInitSafe;
 import io.smallrye.config.ConfigMapping;
 import io.smallrye.config.WithDefault;
+import io.smallrye.config.WithName;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -24,9 +25,14 @@ public interface HutchConfig {
   @WithDefault("true")
   boolean enable();
 
-  /** 是否接入宿主的 OpenTelemetry */
+  /** 是否接入宿主的 otel trace */
   @WithDefault("true")
   boolean tracingEnabled();
+
+  /** 是否接入宿主的 otel metrics */
+  @WithName("metrics.enabled")
+  @WithDefault("true")
+  boolean metricsEnabled();
 
   /** Hutch 的 prefix 前缀名称 */
   @WithDefault("hutch")

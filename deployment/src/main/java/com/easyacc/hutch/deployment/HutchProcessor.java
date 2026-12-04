@@ -4,6 +4,7 @@ import com.easyacc.hutch.Hutch;
 import com.easyacc.hutch.config.HutchConfig;
 import com.easyacc.hutch.config.HutchRecorder;
 import com.easyacc.hutch.core.HutchConsumer;
+import com.easyacc.hutch.telemetry.HutchMetrics;
 import com.easyacc.hutch.telemetry.HutchTelemetryProvider;
 import io.quarkus.arc.deployment.AdditionalBeanBuildItem;
 import io.quarkus.arc.deployment.AutoAddScopeBuildItem;
@@ -60,6 +61,19 @@ public class HutchProcessor {
           .build();
     }
     // 不注册时 Hutch 自动回退到空实现
+    return null;
+  }
+
+  /** metrics 独立检查宿主能力, 关闭 tracing 时仍可正常采集指标 */
+  @BuildStep
+  AdditionalBeanBuildItem metrics(Capabilities capabilities, HutchConfig config) {
+    if (config.metricsEnabled() && capabilities.isPresent(Capability.OPENTELEMETRY_METRICS)) {
+      return AdditionalBeanBuildItem.builder()
+          .addBeanClass(HutchMetrics.class)
+          .setDefaultScope(DotNames.SINGLETON)
+          .setUnremovable()
+          .build();
+    }
     return null;
   }
 
