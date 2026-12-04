@@ -43,18 +43,26 @@ public class MaxRetry implements ErrorHandler {
 
     // 阶段 2: 未达上限则将消息重新发送到延时 exchange
     if (count < hc.maxRetry()) {
-      HutchTracing.markRetryScheduled();
       var rk = hc.routingKey();
       var delayInMs = backoffDelay(count);
       var basicProps = Hutch.convertToDelayProps(rk, props, delayInMs);
 
-      Hutch.publishWithDelay(delayInMs, basicProps, msg.getBody());
-      hc.cc()
-          .debug(
-              "publish with delay {} using routing_key {} and origin routing_key: {}",
-              basicProps.getExpiration(),
+      var submitted =
+          Hutch.deliver(
+              Hutch.HUTCH_SCHEDULE_EXCHANGE,
               HutchUtils.delayRoutingKey(delayInMs),
-              rk);
+              basicProps,
+              msg.getBody());
+      // 发送调用成功返回后才算已安排重试
+      if (submitted) {
+        HutchTracing.markRetryScheduled();
+        hc.cc()
+            .debug(
+                "publish with delay {} using routing_key {} and origin routing_key: {}",
+                basicProps.getExpiration(),
+                HutchUtils.delayRoutingKey(delayInMs),
+                rk);
+      }
       return;
     }
 

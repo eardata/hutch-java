@@ -194,6 +194,12 @@ public class Hutch implements IHutch {
    */
   public static void publish(
       String exchange, String routingKey, BasicProperties props, byte[] body) {
+    deliver(exchange, routingKey, props, body);
+  }
+
+  /** 发送并返回是否已提交给 RabbitMQ 客户端; IOException 仍吞掉, 仅框架内部需要感知成败时使用 */
+  public static boolean deliver(
+      String exchange, String routingKey, BasicProperties props, byte[] body) {
     // 阶段 1: 未启动时不能发送消息
     var hutch = current();
     if (hutch == null) {
@@ -201,7 +207,7 @@ public class Hutch implements IHutch {
     }
     if (!hutch.isStarted()) {
       log.warn("Hutch({}) is not started, publish message failed", hutch);
-      return;
+      return false;
     }
 
     // 阶段 2: 在 tracing 上下文中发送, 消息头会带上链路信息
@@ -209,10 +215,12 @@ public class Hutch implements IHutch {
       try {
         log.debug("publish message to {} with routingKey {}", exchange, routingKey);
         hutch.ch.basicPublish(exchange, routingKey, operation.properties(), body);
+        return true;
       } catch (IOException e) {
         // IOException 维持原有行为: 记录失败后吞掉, 不向调用方抛出
         operation.fail(e);
         reportPublishError(exchange, e);
+        return false;
       } catch (RuntimeException | Error e) {
         // 其他异常照常向上抛出, 但 span 仍要记录失败
         operation.fail(e);
