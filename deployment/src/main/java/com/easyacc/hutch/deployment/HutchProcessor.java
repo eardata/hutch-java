@@ -1,12 +1,16 @@
 package com.easyacc.hutch.deployment;
 
 import com.easyacc.hutch.Hutch;
+import com.easyacc.hutch.config.HutchConfig;
 import com.easyacc.hutch.config.HutchRecorder;
 import com.easyacc.hutch.core.HutchConsumer;
+import com.easyacc.hutch.support.HutchTelemetryProvider;
 import io.quarkus.arc.deployment.AdditionalBeanBuildItem;
 import io.quarkus.arc.deployment.AutoAddScopeBuildItem;
 import io.quarkus.arc.deployment.UnremovableBeanBuildItem;
 import io.quarkus.arc.processor.DotNames;
+import io.quarkus.deployment.Capabilities;
+import io.quarkus.deployment.Capability;
 import io.quarkus.deployment.annotations.BuildStep;
 import io.quarkus.deployment.annotations.ExecutionTime;
 import io.quarkus.deployment.annotations.Record;
@@ -43,6 +47,20 @@ public class HutchProcessor {
   @BuildStep
   UnremovableBeanBuildItem unremovable() {
     return UnremovableBeanBuildItem.beanTypes(HUTCH_CONSUMER_NAME);
+  }
+
+  /** tracing 适配器: 只在宿主具有 OTel tracing capability 且开启 tracing 时注册为 CDI Bean */
+  @BuildStep
+  AdditionalBeanBuildItem tracing(Capabilities capabilities, HutchConfig config) {
+    if (config.tracingEnabled() && capabilities.isPresent(Capability.OPENTELEMETRY_TRACER)) {
+      return AdditionalBeanBuildItem.builder()
+          .addBeanClass(HutchTelemetryProvider.class)
+          .setDefaultScope(DotNames.SINGLETON)
+          .setUnremovable()
+          .build();
+    }
+    // 不注册时 Hutch 自动回退到空实现
+    return null;
   }
 
   /** 在这里读取 HutchConfig 对 Hutch 做一些 static 与 runtime 的设置和初始化. 合并一个 Bean 交给 CDI */
