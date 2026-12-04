@@ -8,6 +8,8 @@ import com.easyacc.hutch.core.MessageProperties;
 import com.easyacc.hutch.core.Threshold;
 import com.easyacc.hutch.scheduler.HyenaJob;
 import com.easyacc.hutch.support.DefaultMessagePropertiesConverter;
+import com.easyacc.hutch.support.HutchTelemetryProvider;
+import com.easyacc.hutch.support.HutchTracing;
 import com.easyacc.hutch.support.MessagePropertiesConverter;
 import com.easyacc.hutch.util.ExecutorUtils;
 import com.easyacc.hutch.util.HutchUtils;
@@ -33,6 +35,7 @@ import io.lettuce.core.api.sync.RedisCommands;
 import io.lettuce.core.protocol.ProtocolVersion;
 import io.quarkus.runtime.LaunchMode;
 import jakarta.enterprise.inject.spi.CDI;
+import jakarta.inject.Inject;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -98,6 +101,9 @@ public class Hutch implements IHutch {
 
   @Getter private final HutchConfig config;
 
+  /** 消息 tracing 门面, 未接入宿主 OTel 时为空实现 */
+  private volatile HutchTracing tracing = HutchTracing.NOOP;
+
   /** Hutch 默认的 Channel, 主要用于消息发送 */
   @Getter private Channel ch;
 
@@ -113,9 +119,30 @@ public class Hutch implements IHutch {
   // 表示 Hutch 是否已经进行 Stopping 的状态. (关键点是开始进行 close channel 和 Connection 了)
   @Getter private boolean isStopping = false;
 
+  @Inject
   public Hutch(HutchConfig config) {
     this.config = config;
     this.hutchConsumers = new HashMap<>();
+  }
+
+  /** 开始一次消费 tracing, 未接入宿主 OTel 时为空实现 */
+  HutchTracing.Operation traceConsume(HutchConsumer hutchConsumer, MessageProperties properties) {
+    return tracing.consume(hutchConsumer, properties);
+  }
+
+  /** 启动时确定 tracing 适配器 */
+  private void initTracing() {
+    // 阶段 1: 关闭 tracing 时直接使用空实现
+    tracing = HutchTracing.NOOP;
+    if (!config.tracingEnabled()) {
+      return;
+    }
+
+    // 阶段 2: 使用宿主的适配器; 存在多个实现时直接抛错, 避免静默丢失 tracing
+    var provider = CDI.current().select(HutchTelemetryProvider.class);
+    if (!provider.isUnsatisfied()) {
+      tracing = provider.get().tracing();
+    }
   }
 
   public static String name() {
@@ -167,22 +194,39 @@ public class Hutch implements IHutch {
    */
   public static void publish(
       String exchange, String routingKey, BasicProperties props, byte[] body) {
-    if (current() == null) {
+    // 阶段 1: 未启动时不能发送消息
+    var hutch = current();
+    if (hutch == null) {
       throw new IllegalStateException("Hutch is not started");
     }
-    if (!current().isStarted()) {
-      log.warn("Hutch({}) is not started, publish message failed", current());
+    if (!hutch.isStarted()) {
+      log.warn("Hutch({}) is not started, publish message failed", hutch);
       return;
     }
-    try {
-      log.debug("publish message to {} with routingKey {}", exchange, routingKey);
-      current().getCh().basicPublish(exchange, routingKey, props, body);
-    } catch (IOException e) {
-      if (Hutch.HUTCH_SCHEDULE_EXCHANGE.equals(exchange)) {
-        Hutch.log().error("publish with delay error", e);
-      } else {
-        Hutch.log().error("publish error", e);
+
+    // 阶段 2: 在 tracing 上下文中发送, 消息头会带上链路信息
+    try (var operation = hutch.tracing.publish(exchange, routingKey, props)) {
+      try {
+        log.debug("publish message to {} with routingKey {}", exchange, routingKey);
+        hutch.ch.basicPublish(exchange, routingKey, operation.properties(), body);
+      } catch (IOException e) {
+        // IOException 维持原有行为: 记录失败后吞掉, 不向调用方抛出
+        operation.fail(e);
+        reportPublishError(exchange, e);
+      } catch (RuntimeException | Error e) {
+        // 其他异常照常向上抛出, 但 span 仍要记录失败
+        operation.fail(e);
+        throw e;
       }
+    }
+  }
+
+  /** 发送失败的日志, 延时 exchange 单独标记 */
+  private static void reportPublishError(String exchange, IOException e) {
+    if (Hutch.HUTCH_SCHEDULE_EXCHANGE.equals(exchange)) {
+      log.error("publish with delay error", e);
+    } else {
+      log.error("publish error", e);
     }
   }
 
@@ -268,6 +312,7 @@ public class Hutch implements IHutch {
       // 确保 currentHutch 不为 null, 后面很多的初始化都依赖 Hutch.current() 正常运行
       Hutch.currentHutch = this;
 
+      initTracing();
       initExecutors();
       // 构建 mq 中的 exchange 与 queue
       connect();
@@ -434,8 +479,6 @@ public class Hutch implements IHutch {
   }
 
   /**
-   *
-   *
    * <ul>
    *   <li>停止所有的 SimpleConsumer
    *   <li>关闭主 Channel
@@ -471,6 +514,7 @@ public class Hutch implements IHutch {
       ExecutorUtils.closeNow(this.sharedExecutor);
       this.isStarted = false;
       this.isStopping = false;
+      this.tracing = HutchTracing.NOOP;
     }
   }
 

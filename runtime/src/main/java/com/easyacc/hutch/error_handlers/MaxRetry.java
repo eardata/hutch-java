@@ -5,6 +5,7 @@ import com.easyacc.hutch.core.ErrorHandler;
 import com.easyacc.hutch.core.HutchConsumer;
 import com.easyacc.hutch.core.Message;
 import com.easyacc.hutch.core.MessageProperties;
+import com.easyacc.hutch.support.HutchTracing;
 import com.easyacc.hutch.util.HutchUtils;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
@@ -36,14 +37,16 @@ public class MaxRetry implements ErrorHandler {
 
   @Override
   public void handle(HutchConsumer hc, Message msg, Exception ex) {
-    // 重试检查
+    // 阶段 1: 重试检查
     var props = msg.getMessageProperties();
     var count = retryCount(props);
 
+    // 阶段 2: 未达上限则将消息重新发送到延时 exchange
     if (count < hc.maxRetry()) {
+      HutchTracing.markRetryScheduled();
       var rk = hc.routingKey();
       var delayInMs = backoffDelay(count);
-      var basicProps = Hutch.convertToDelayProps(rk, msg.getMessageProperties(), delayInMs);
+      var basicProps = Hutch.convertToDelayProps(rk, props, delayInMs);
 
       Hutch.publishWithDelay(delayInMs, basicProps, msg.getBody());
       hc.cc()
@@ -52,8 +55,11 @@ public class MaxRetry implements ErrorHandler {
               basicProps.getExpiration(),
               HutchUtils.delayRoutingKey(delayInMs),
               rk);
-    } else {
-      hc.cc().info("message retry count ({}) reach max ({}), ignore message", count, hc.maxRetry());
+      return;
     }
+
+    // 阶段 3: 达到上限, 丢弃消息
+    HutchTracing.markRetryExhausted();
+    hc.cc().info("message retry count ({}) reach max ({}), ignore message", count, hc.maxRetry());
   }
 }

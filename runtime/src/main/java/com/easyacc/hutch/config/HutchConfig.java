@@ -24,6 +24,10 @@ public interface HutchConfig {
   @WithDefault("true")
   boolean enable();
 
+  /** 是否接入宿主的 OpenTelemetry */
+  @WithDefault("true")
+  boolean tracingEnabled();
+
   /** Hutch 的 prefix 前缀名称 */
   @WithDefault("hutch")
   String name();
